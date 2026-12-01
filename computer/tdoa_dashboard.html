@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>UWB TDoA tracking</title>
   <style>
-    :root { font-family: Geist, system-ui, sans-serif; color: #e9edf3; background: #101720; color-scheme: dark; }
+    :root { font-family: "Segoe UI", system-ui, sans-serif; color: #e9edf3; background: #101720; color-scheme: dark; }
     * { box-sizing: border-box; }
     body { margin: 0; }
     main { max-width: 86rem; margin: auto; padding: clamp(1rem, 4vw, 2.8rem); }
@@ -14,11 +14,13 @@
     h2 { margin: 0; font-size: 1.05rem; }
     p { margin: .35rem 0; }
     .muted { color: #adbacb; }
-    .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr); gap: 1rem; margin-top: 1.3rem; }
+    .workspace { display: grid; gap: 1rem; margin-top: 1.3rem; align-items: start; }
+    .workspace.settings-open { grid-template-columns: minmax(0, 1fr) minmax(19rem, 24rem); }
+    .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr); gap: 1rem; align-items: start; }
     .panel { background: #192431; border: 1px solid #384656; border-radius: .75rem; overflow: hidden; }
     .pad, summary { padding: .9rem 1rem; }
     .sidebar { display: grid; gap: 1rem; align-content: start; }
-    button, .file-label, .zone-name { font: inherit; border: 1px solid #62758b; border-radius: .4rem; background: #121a24; color: inherit; padding: .45rem .65rem; }
+    button, .file-label, input:not([type="file"]):not([type="checkbox"]) { font: inherit; border: 1px solid #62758b; border-radius: .4rem; background: #121a24; color: inherit; padding: .45rem .65rem; }
     button:enabled, .file-label, summary { cursor: pointer; }
     :focus-visible, .file-label:focus-within { outline: 2px solid #74ddbf; outline-offset: 3px; }
     button:disabled { opacity: .52; }
@@ -28,6 +30,15 @@
     #mode { font-weight: 700; color: #74ddbf; }
     #mode.simulated { color: #ffd386; }
     canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #131e29; }
+    .map-surface { position: relative; }
+    #simulated-marker { position: absolute; transform: translate(-50%, -50%); width: 32px; height: 32px;
+      padding: 0; border: 0; background: transparent; color: #9fe8ff; cursor: grab; touch-action: none; }
+    #simulated-marker::before { content: ""; display: block; margin: auto; width: 12px; height: 12px;
+      transform: rotate(45deg); border: 2px solid currentColor; background: #213140; }
+    #simulated-marker.dragging { cursor: grabbing; }
+    #simulated-marker:disabled { pointer-events: none; opacity: 1; }
+    .simulated-label { position: absolute; left: 26px; top: 0; white-space: nowrap; font-size: 11px; pointer-events: none; }
+    #simulated-marker.label-left .simulated-label { left: auto; right: 26px; }
     .map-controls { border-bottom: 1px solid #384656; }
     table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
     th, td { text-align: left; border-top: 1px solid #384656; padding: .6rem .75rem; }
@@ -47,11 +58,33 @@
     .zone-list form .actions { justify-content: flex-start; }
     .entry-list { max-height: 15rem; overflow-y: auto; }
     .entry-list time { display: block; margin-top: .2rem; font-size: .84rem; }
+    .alarm-widget { border-top: 3px solid #ef9382; }
+    .alarm-widget strong { color: #ffbbab; }
+    #settings-toggle[aria-expanded="true"], #save-layout:enabled { background: #74ddbf; color: #12201c; border-color: #74ddbf; }
+    #settings-panel { position: sticky; top: 1rem; max-height: calc(100dvh - 2rem); overflow: auto; }
+    #layout-form { display: grid; gap: 1rem; }
+    #layout-fields { display: grid; gap: .9rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+    #settings-panel label { display: grid; gap: .3rem; color: #d4dfe9; font-size: .86rem; min-width: 0; }
+    #settings-panel input:not([type="checkbox"]) { min-width: 0; width: 100%; }
+    #settings-panel .check { display: flex; align-items: center; gap: .45rem; }
+    .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+    .anchor-fields { border: 1px solid #384656; border-radius: .5rem; display: grid; gap: .5rem; margin: 0; padding: .6rem; min-width: 0; }
+    .anchor-fields legend { color: #e9edf3; padding: 0 .3rem; }
+    .anchor-fields .field-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .anchor-fields button, #add-anchor { justify-self: start; }
+    #side-anchors { display: grid; gap: .65rem; }
     .zone-error { color: #ffb29c; }
     #notifications { position: fixed; z-index: 3; top: .85rem; right: clamp(1rem, 4vw, 2.8rem); width: min(25rem, calc(100% - 2rem)); display: grid; gap: .45rem; pointer-events: none; }
     .notification { color: #fff3ed; background: #542b2c; border: 1px solid #ef9382; border-left-width: 4px; border-radius: .5rem; padding: .7rem .85rem; box-shadow: 0 8px 24px #0006; overflow-wrap: anywhere; }
     .notification time { display: block; color: #f2c0b6; font-size: .82rem; margin-top: .15rem; }
-    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    @media (max-width: 1220px) {
+      .settings-open .grid { grid-template-columns: 1fr; }
+      .settings-open .sidebar { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+    }
+    @media (max-width: 820px) {
+      .grid, .workspace.settings-open { grid-template-columns: 1fr; }
+      #settings-panel { position: fixed; inset: 0 0 0 auto; z-index: 2; width: min(100%, 27rem); max-height: 100dvh; box-shadow: -16px 0 60px #0008; }
+    }
   </style>
 </head>
 <body>
@@ -60,12 +93,11 @@
     <header>
       <div><h1>UWB TDoA tracking</h1><p><span id="mode">Loading</span> <span id="link" class="muted" role="status"></span></p></div>
       <div class="actions">
-        <button id="start" type="button" disabled>Start logging</button>
-        <button id="end" type="button" disabled>End logging</button>
+        <button id="settings-toggle" type="button" aria-controls="settings-panel" aria-expanded="false">Settings</button>
       </div>
     </header>
-    <p id="recording" class="muted recording" role="status"></p>
-    <div class="grid">
+    <div id="workspace" class="workspace">
+      <div class="grid">
       <section class="panel" aria-labelledby="map-title">
         <div class="pad actions map-controls">
           <h2 id="map-title">Floor map</h2>
@@ -86,12 +118,26 @@
             <button id="cancel-zone" type="button">Cancel</button>
           </div>
         </form>
-        <canvas id="map" aria-label="Top-down map of fixed anchors and estimated tag positions"></canvas>
+        <div class="map-surface">
+          <canvas id="map" aria-label="Top-down map of fixed anchors and estimated tag positions"></canvas>
+          <button id="simulated-marker" type="button" aria-label="Simulated tag. Drag to move or use the arrow keys." hidden>
+            <span class="simulated-label" aria-hidden="true">Simulated tag</span>
+          </button>
+        </div>
         <p class="pad muted">Coordinates in meters. A floor plan fills the configured bounds.</p>
       </section>
       <aside class="sidebar">
+        <section class="panel alarm-widget" aria-labelledby="entries-title">
+          <h2 class="pad" id="entries-title">Alarms</h2>
+          <p id="alarm-error" class="pad zone-error" role="status" hidden></p>
+          <p id="no-entries" class="pad muted">No saved zone-entry alarms.</p>
+          <ul id="entries" class="entry-list"></ul>
+        </section>
         <section class="panel" aria-labelledby="tags-title">
-          <h2 class="pad" id="tags-title">Tags</h2>
+          <div class="pad actions">
+            <h2 id="tags-title">Tags</h2>
+            <button id="simulate-tag" type="button" aria-pressed="false" disabled>Simulate tag</button>
+          </div>
           <table><thead><tr><th scope="col">Tag</th><th scope="col">Position (m)</th><th scope="col">Status</th></tr></thead><tbody id="tags"></tbody></table>
         </section>
         <section class="panel" aria-labelledby="zones-title">
@@ -100,15 +146,48 @@
           <p id="no-zones" class="pad muted">Draw a danger zone on the floor map.</p>
           <ul id="zones" class="zone-list"></ul>
         </section>
-        <section class="panel" aria-labelledby="entries-title">
-          <h2 class="pad" id="entries-title">Zone entry history</h2>
-          <p id="no-entries" class="pad muted">No entries this session.</p>
-          <ul id="entries" class="entry-list"></ul>
-        </section>
         <section class="panel" aria-labelledby="anchors-title">
           <h2 class="pad" id="anchors-title">Anchors</h2>
           <table><thead><tr><th scope="col">ID</th><th scope="col">Sync</th><th scope="col">Last blink</th></tr></thead><tbody id="anchors"></tbody></table>
           <p class="pad muted stats" id="stats"></p>
+        </section>
+      </aside>
+      </div>
+      <aside class="panel" id="settings-panel" aria-labelledby="settings-title" hidden>
+        <div class="pad actions map-controls">
+          <h2 id="settings-title">Settings</h2>
+          <button id="settings-close" type="button">Close</button>
+        </div>
+        <form id="layout-form" class="pad">
+          <fieldset id="layout-fields" disabled>
+            <label id="gateway-field" hidden>Main anchor Wi-Fi URL
+              <input id="gateway-url" type="url" placeholder="http://192.168.4.1">
+              <span class="muted">Join the main anchor's Wi-Fi on this computer first.</span>
+            </label>
+            <h2>Map geometry</h2>
+            <div class="field-row">
+              <label>Min X (m)<input id="min-x" type="number" step="any" required></label>
+              <label>Min Y (m)<input id="min-y" type="number" step="any" required></label>
+              <label>Max X (m)<input id="max-x" type="number" step="any" required></label>
+              <label>Max Y (m)<input id="max-y" type="number" step="any" required></label>
+            </div>
+            <label>Tag height (m)<input id="tag-height" type="number" step="any" required></label>
+            <h2>Anchor positions</h2>
+            <div id="main-anchor"></div>
+            <label class="check"><input id="relative" type="checkbox"> Enter side anchors relative to main</label>
+            <div id="side-anchors"></div>
+            <button id="add-anchor" type="button">Add side anchor</button>
+          </fieldset>
+          <button id="save-layout" type="submit" disabled>Save settings</button>
+          <p id="layout-message" class="muted" role="status"></p>
+        </form>
+        <section class="pad map-controls" aria-labelledby="recording-title">
+          <h2 id="recording-title">Session recording</h2>
+          <p id="recording" class="muted recording" role="status"></p>
+          <div class="actions">
+            <button id="start" type="button" disabled>Start logging</button>
+            <button id="end" type="button" disabled>End logging</button>
+          </div>
         </section>
       </aside>
     </div>
@@ -116,14 +195,68 @@
   <script>
     const el = id => document.getElementById(id);
     const canvas = el("map"), ctx = canvas.getContext("2d");
+    const simulatedMarker = el("simulated-marker");
     const colors = ["#6de4ba", "#ffae80", "#b8a2ff", "#ffd477", "#80d3ff"];
     const color = id => colors[(id * 7) % colors.length];
     const fixLive = tag => online && tag.live;
+    const simulatedTagColor = "#9fe8ff";
     let state = null, online = false, background = null, imageRevision = 0;
+    let simulationStartedAt = null;
+    let drawnSimulatedPosition = null, manualSimulatedPosition = null, simulatedDrag = null;
+    let simulatedZones = new Set(), simulatedEntries = [], renderedSimulatedEntry = null;
     let busy = false, revision = 0, recordError = "";
     let draft = null, zoneBusy = false, zoneRevision = 0, zoneListKey = "", zoneError = "";
     let entryEpoch = null, lastEntry = 0;
+    let settingsLoaded = false, savingLayout = false, settingsRevision = 0;
+    const axes = ["X", "Y", "Z"];
+    const boundsInputs = ["min-x", "min-y", "max-x", "max-y"];
     const displayTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+    function simulatedTagPosition() {
+      if (!state || simulationStartedAt === null) return null;
+      if (manualSimulatedPosition) return clampToMap(manualSimulatedPosition);
+      const [minX, minY, maxX, maxY] = state.layout.bounds_m;
+      const phase = (performance.now() - simulationStartedAt) * 2 * Math.PI / 14000;
+      return [
+        minX + (maxX - minX) * (0.5 + 0.3 * Math.cos(phase)),
+        minY + (maxY - minY) * (0.5 + 0.3 * Math.sin(phase)),
+      ];
+    }
+
+    function clampToMap([x, y]) {
+      const [minX, minY, maxX, maxY] = state.layout.bounds_m;
+      return [Math.max(minX, Math.min(maxX, x)), Math.max(minY, Math.min(maxY, y))];
+    }
+
+    function zoneContains([x, y], vertices) {
+      let inside = false;
+      for (let i = 0; i < vertices.length; i++) {
+        const [ax, ay] = vertices[i];
+        const [bx, by] = vertices[(i + 1) % vertices.length];
+        if (Math.abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) <= 1e-9 &&
+            x >= Math.min(ax, bx) - 1e-9 && x <= Math.max(ax, bx) + 1e-9 &&
+            y >= Math.min(ay, by) - 1e-9 && y <= Math.max(ay, by) + 1e-9) return true;
+        if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
+      }
+      return inside;
+    }
+
+    function checkSimulatedZones(position) {
+      const inside = new Set();
+      if (position) {
+        for (const zone of state.zones) {
+          if (!zoneContains(position, zone.vertices)) continue;
+          inside.add(zone.id);
+          if (!simulatedZones.has(zone.id)) {
+            const entry = { simulated: true, zone_name: zone.name, at: new Date().toISOString() };
+            simulatedEntries.unshift(entry);
+            if (simulatedEntries.length > 50) simulatedEntries.pop();
+            showEntryToast(entry);
+          }
+        }
+      }
+      simulatedZones = inside;
+    }
 
     function mapFrame() {
       const { width, height } = canvas.getBoundingClientRect();
@@ -138,6 +271,9 @@
 
     function draw() {
       const frame = mapFrame();
+      drawnSimulatedPosition = frame ? simulatedTagPosition() : null;
+      simulatedMarker.hidden = !drawnSimulatedPosition;
+      simulatedMarker.disabled = draft !== null;
       if (!frame) return;
       const { width, height, left, top, project, rectangle } = frame;
       const [x0, y0, x1, y1] = state.layout.bounds_m;
@@ -215,6 +351,12 @@
       }
       ctx.globalAlpha = 1;
       ctx.lineWidth = 1;
+      if (drawnSimulatedPosition) {
+        const [x, y] = project(drawnSimulatedPosition);
+        simulatedMarker.style.left = `${x}px`;
+        simulatedMarker.style.top = `${y}px`;
+        simulatedMarker.classList.toggle("label-left", x > width * 0.65);
+      }
       for (const anchor of state.anchors) {
         const [x, y] = project(anchor.point);
         ctx.fillStyle = anchor.main ? "#ffdb8e" : "#dce8f5";
@@ -236,6 +378,7 @@
       const drawing = draft !== null;
       const count = draft?.length ?? 0;
       canvas.classList.toggle("drawing", drawing);
+      simulatedMarker.disabled = drawing;
       el("zone-draft").hidden = !drawing;
       el("draw-zone").disabled = !online || drawing || zoneBusy;
       el("undo-point").disabled = zoneBusy || count === 0;
@@ -295,39 +438,186 @@
 
     function entryText(element, entry) {
       const title = document.createElement("strong");
-      title.textContent = `Tag ${entry.tag} entered ${entry.zone_name}`;
+      title.textContent = entry.simulated ? `Simulation · Tag entered ${entry.zone_name}` :
+        `Tag ${entry.tag} entered ${entry.zone_name}`;
       const timestamp = document.createElement("time");
       timestamp.dateTime = entry.at;
       timestamp.textContent = displayTime.format(new Date(entry.at));
       element.append(title, timestamp);
     }
 
+    function showEntryToast(entry) {
+      const notifications = el("notifications");
+      const toast = document.createElement("div");
+      toast.className = "notification";
+      entryText(toast, entry);
+      notifications.prepend(toast);
+      if (notifications.childElementCount > 5) notifications.lastElementChild.remove();
+      setTimeout(() => toast.remove(), 7500);
+    }
+
     function renderEntries() {
+      el("alarm-error").hidden = !state.alarm_error;
+      el("alarm-error").textContent = state.alarm_error ? `Could not save or load alarms. ${state.alarm_error}` : "";
       const newest = state.entries[0]?.id ?? 0;
       const sameSession = entryEpoch === state.entry_epoch;
-      if (sameSession && newest === lastEntry) return;
-      const notifications = el("notifications");
+      if (sameSession && newest === lastEntry && renderedSimulatedEntry === simulatedEntries[0]) return;
       if (sameSession) {
         for (const entry of state.entries.filter(entry => entry.id > lastEntry).slice(0, 5).reverse()) {
-          const toast = document.createElement("div");
-          toast.className = "notification";
-          entryText(toast, entry);
-          notifications.prepend(toast);
-          if (notifications.childElementCount > 5) notifications.lastElementChild.remove();
-          setTimeout(() => toast.remove(), 7500);
+          showEntryToast(entry);
         }
       } else {
-        notifications.replaceChildren();
+        el("notifications").replaceChildren();
       }
       entryEpoch = state.entry_epoch;
       lastEntry = newest;
+      renderedSimulatedEntry = simulatedEntries[0];
+      const entries = [...state.entries, ...simulatedEntries].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       const history = el("entries");
       history.replaceChildren();
-      el("no-entries").hidden = state.entries.length > 0;
-      for (const entry of state.entries) {
+      el("no-entries").hidden = entries.length > 0;
+      for (const entry of entries) {
         const item = document.createElement("li");
         entryText(item, entry);
         history.append(item);
+      }
+    }
+
+    function anchorEditor(container, id, point, main = false, offset = 0) {
+      const group = document.createElement("fieldset");
+      group.className = "anchor-fields";
+      const legend = document.createElement("legend");
+      legend.textContent = main ? "Main anchor" : "Side anchor";
+      const fields = document.createElement("div");
+      fields.className = "field-row";
+      function field(text, value, step) {
+        const label = document.createElement("label");
+        label.textContent = text;
+        const input = document.createElement("input");
+        input.type = "number";
+        input.step = step;
+        input.required = true;
+        input.value = value ?? "";
+        label.append(input);
+        return label;
+      }
+      const idField = field("Node ID", id, "1");
+      idField.lastChild.min = 1;
+      idField.lastChild.max = 65534;
+      axes.forEach((axis, index) => {
+        const label = field(coordinateLabel(axis, !main && el("relative").checked), point[index], "any");
+        label.lastChild.dataset.axis = axis;
+        fields.append(label);
+      });
+      group.append(legend, idField, fields);
+      if (!main) {
+        const timing = field("Timing offset to subtract (ns)", offset, "any");
+        timing.lastChild.className = "timing-offset";
+        group.append(timing);
+        const remove = editButton("Remove anchor", "button");
+        remove.addEventListener("click", () => {
+          group.remove();
+          renderSettings();
+        });
+        group.append(remove);
+      }
+      container.append(group);
+    }
+
+    function coordinateLabel(axis, relative) {
+      return `${relative ? "Δ" : ""}${axis} (m)`;
+    }
+
+    function pointIn(group) {
+      return Array.from(group.querySelectorAll("input[data-axis]"), input => input.valueAsNumber);
+    }
+
+    function shiftPoint(point, origin, direction) {
+      return point.map((value, axis) => Number((value + direction * origin[axis]).toPrecision(14)));
+    }
+
+    function populateSettings() {
+      const layout = state.layout;
+      el("gateway-field").hidden = !state.anchor_url;
+      el("gateway-url").disabled = !state.anchor_url;
+      el("gateway-url").required = Boolean(state.anchor_url);
+      el("gateway-url").value = state.anchor_url || "";
+      boundsInputs.forEach((id, index) => { el(id).value = layout.bounds_m[index]; });
+      el("tag-height").value = layout.tag_height_m;
+      el("main-anchor").replaceChildren();
+      el("side-anchors").replaceChildren();
+      const main = layout.anchors[layout.main_anchor_id];
+      anchorEditor(el("main-anchor"), layout.main_anchor_id, main, true);
+      for (const [id, point] of Object.entries(layout.anchors)) {
+        if (Number(id) !== layout.main_anchor_id) {
+          anchorEditor(el("side-anchors"), id, el("relative").checked ? shiftPoint(point, main, -1) : point,
+                       false, layout.timing_offsets_ns?.[id] ?? 0);
+        }
+      }
+      settingsLoaded = true;
+    }
+
+    function settingsMessage(message, error = false) {
+      el("layout-message").textContent = message;
+      el("layout-message").classList.toggle("zone-error", error);
+    }
+
+    function renderSettings() {
+      if (el("settings-panel").hidden) return;
+      if (state && !settingsLoaded) populateSettings();
+      const disabled = !online || savingLayout || state?.source === "Replay" || state?.recording.active;
+      el("layout-fields").disabled = disabled;
+      el("save-layout").disabled = disabled;
+      el("add-anchor").disabled = el("side-anchors").childElementCount >= 7;
+      if (state?.source === "Replay") settingsMessage("Replay uses the layout saved with the recording.");
+    }
+
+    function toggleSettings(open) {
+      el("settings-panel").hidden = !open;
+      el("settings-toggle").setAttribute("aria-expanded", String(open));
+      el("settings-toggle").textContent = open ? "Hide settings" : "Settings";
+      el("workspace").classList.toggle("settings-open", open);
+      renderSettings();
+      el(open ? "settings-close" : "settings-toggle").focus();
+    }
+
+    async function saveLayout(event) {
+      event.preventDefault();
+      const mainGroup = el("main-anchor");
+      const mainId = mainGroup.querySelector("input").valueAsNumber;
+      const main = pointIn(mainGroup);
+      const anchors = { [mainId]: main };
+      const timingOffsets = {};
+      for (const group of el("side-anchors").children) {
+        const id = group.querySelector("input").valueAsNumber;
+        if (id in anchors) {
+          settingsMessage(`Node ID ${id} is already in use.`, true);
+          return;
+        }
+        const point = pointIn(group);
+        anchors[id] = el("relative").checked ? shiftPoint(point, main, 1) : point;
+        timingOffsets[id] = group.querySelector(".timing-offset").valueAsNumber;
+      }
+      savingLayout = true;
+      settingsRevision++;
+      settingsMessage("Saving settings…");
+      renderSettings();
+      try {
+        const response = await fetch("/api/tdoa/settings", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(5000),
+          body: JSON.stringify({ anchors, timing_offsets_ns: timingOffsets, main_anchor_id: mainId, anchor_url: el("gateway-url").value,
+            tag_height_m: el("tag-height").valueAsNumber, bounds_m: boundsInputs.map(id => el(id).valueAsNumber) })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not save settings.");
+        cancelDrawing();
+        settingsMessage("Settings saved.");
+      } catch (error) {
+        settingsMessage(error.message || "Could not save settings.", true);
+      } finally {
+        savingLayout = false;
+        settingsRevision++;
+        renderSettings();
       }
     }
 
@@ -373,9 +663,13 @@
     function render() {
       renderRecording();
       renderDrawing();
+      renderSettings();
+      el("simulate-tag").disabled = !state;
       el("link").textContent = online ? `· ${state.status}` : "· Local collector is unreachable";
       if (!state) return;
       renderZones();
+      const simulatedPosition = simulatedTagPosition();
+      checkSimulatedZones(simulatedPosition);
       renderEntries();
       el("mode").textContent = state.source;
       el("mode").classList.toggle("simulated", ["Simulation", "Replay"].includes(state.source));
@@ -385,10 +679,16 @@
       if (!state.tags.length) row(tags, [["Waiting for tag blinks", "muted"], ["—"], ["—"]]);
       for (const tag of state.tags) {
         const position = tag.fix ? `${tag.fix.x.toFixed(2)}, ${tag.fix.y.toFixed(2)}` : "—";
-        const message = tag.fix && !fixLive(tag) ? `Stale · ${tag.age.toFixed(1)} s` :
+        const rejection = tag.status === "Position available" ? "" : ` · ${tag.status}`;
+        const message = tag.fix && !fixLive(tag) ? `Stale · ${tag.age.toFixed(1)} s${rejection}` :
           tag.fix ? `Live · ${tag.fix.anchors.length} anchors` : tag.status;
         row(tags, [[String(tag.id), "tag-name"], [position], [message, "tag-status"]]);
         tags.lastElementChild.firstElementChild.style.color = color(tag.id);
+      }
+      if (simulatedPosition) {
+        row(tags, [["Simulated tag", "tag-name"], [simulatedPosition.map(value => value.toFixed(2)).join(", ")],
+                   [manualSimulatedPosition ? "Demo · Manual" : "Demo · Drag to move", "tag-status"]]);
+        tags.lastElementChild.firstElementChild.style.color = simulatedTagColor;
       }
       for (const anchor of state.anchors) {
         const sync = anchor.sync_age === null ? "Waiting" : !online || anchor.sync_age > 1 ? "Stale" :
@@ -418,13 +718,14 @@
     async function refresh() {
       const check = revision;
       const checkZones = zoneRevision;
+      const checkSettings = settingsRevision;
       try {
         const response = await fetch("/api/tdoa", { signal: AbortSignal.timeout(2000) });
         if (!response.ok) throw new Error();
         const next = await response.json();
         if (state && (busy || revision !== check)) next.recording = state.recording;
         if (state && (zoneBusy || zoneRevision !== checkZones)) next.zones = state.zones;
-        state = next;
+        if (!state || (!savingLayout && settingsRevision === checkSettings)) state = next;
         online = true;
       } catch { online = false; }
       render();
@@ -439,9 +740,71 @@
       draw();
     }
 
+    el("simulate-tag").addEventListener("click", () => {
+      const enabled = simulationStartedAt === null;
+      simulationStartedAt = enabled ? performance.now() : null;
+      manualSimulatedPosition = null;
+      stopSimulatedDrag();
+      el("simulate-tag").setAttribute("aria-pressed", String(enabled));
+      el("simulate-tag").textContent = enabled ? "Stop simulation" : "Simulate tag";
+      render();
+    });
+
+    function mapPoint(clientX, clientY, frame) {
+      const { left, top } = canvas.getBoundingClientRect();
+      const [minX, , , maxY] = state.layout.bounds_m;
+      return [minX + (clientX - left - frame.left) / frame.scale,
+              maxY - (clientY - top - frame.top) / frame.scale];
+    }
+
+    function stopSimulatedDrag() {
+      if (!simulatedDrag) return;
+      const { pointerId } = simulatedDrag;
+      simulatedDrag = null;
+      if (simulatedMarker.hasPointerCapture(pointerId)) simulatedMarker.releasePointerCapture(pointerId);
+      simulatedMarker.classList.remove("dragging");
+    }
+
+    simulatedMarker.addEventListener("pointerdown", event => {
+      const frame = mapFrame();
+      if (!frame || !drawnSimulatedPosition || draft || simulatedDrag || event.button !== 0) return;
+      const [x, y] = mapPoint(event.clientX, event.clientY, frame);
+      manualSimulatedPosition = drawnSimulatedPosition;
+      simulatedDrag = { pointerId: event.pointerId, dx: manualSimulatedPosition[0] - x,
+                        dy: manualSimulatedPosition[1] - y };
+      simulatedMarker.setPointerCapture(event.pointerId);
+      simulatedMarker.classList.add("dragging");
+      render();
+    });
+    simulatedMarker.addEventListener("pointermove", event => {
+      if (simulatedDrag?.pointerId !== event.pointerId) return;
+      const frame = mapFrame();
+      if (!frame) return;
+      const [x, y] = mapPoint(event.clientX, event.clientY, frame);
+      manualSimulatedPosition = clampToMap([x + simulatedDrag.dx, y + simulatedDrag.dy]);
+      render();
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      simulatedMarker.addEventListener(type, event => {
+        if (simulatedDrag?.pointerId === event.pointerId) stopSimulatedDrag();
+      });
+    }
+    simulatedMarker.addEventListener("keydown", event => {
+      const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
+      if (!direction || !drawnSimulatedPosition || draft) return;
+      event.preventDefault();
+      const [minX, minY, maxX, maxY] = state.layout.bounds_m;
+      manualSimulatedPosition = clampToMap([
+        drawnSimulatedPosition[0] + direction[0] * (maxX - minX) / 50,
+        drawnSimulatedPosition[1] + direction[1] * (maxY - minY) / 50,
+      ]);
+      render();
+    });
+
     el("draw-zone").addEventListener("click", () => {
       let number = 1;
       while (state.zones.some(zone => zone.name === `Danger zone ${number}`)) number++;
+      stopSimulatedDrag();
       draft = [];
       zoneError = "";
       el("new-zone-name").value = `Danger zone ${number}`;
@@ -476,7 +839,35 @@
       }
     });
     document.addEventListener("keydown", event => {
-      if (event.key === "Escape" && draft) cancelDrawing();
+      if (event.key !== "Escape") return;
+      if (!el("settings-panel").hidden) toggleSettings(false);
+      else if (draft) cancelDrawing();
+    });
+
+    el("settings-toggle").addEventListener("click", () => toggleSettings(el("settings-panel").hidden));
+    el("settings-close").addEventListener("click", () => toggleSettings(false));
+    el("layout-form").addEventListener("submit", saveLayout);
+    el("add-anchor").addEventListener("click", () => {
+      anchorEditor(el("side-anchors"), null, []);
+      el("side-anchors").lastElementChild.querySelector("input").focus();
+      renderSettings();
+    });
+    el("relative").addEventListener("change", () => {
+      const relative = el("relative").checked;
+      const main = pointIn(el("main-anchor"));
+      if (!main.every(Number.isFinite)) {
+        el("relative").checked = !relative;
+        settingsMessage("Enter the main anchor coordinates first.", true);
+        return;
+      }
+      for (const group of el("side-anchors").children) {
+        const point = shiftPoint(pointIn(group), main, relative ? -1 : 1);
+        group.querySelectorAll("input[data-axis]").forEach((input, index) => {
+          input.value = Number.isFinite(point[index]) ? point[index] : "";
+          input.parentNode.firstChild.data = coordinateLabel(axes[index], relative);
+        });
+      }
+      settingsMessage("");
     });
 
     el("image").addEventListener("change", () => {

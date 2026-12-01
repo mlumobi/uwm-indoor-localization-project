@@ -42,7 +42,8 @@ void tdoa_bench_run(uint16_t node_id)
         const int64_t now = esp_timer_get_time();
         if ((tag || main) && now >= next) {
             tdoa_frame_t frame = {.source = node_id, .kind = kind, .boot = boot, .sequence = sequence++};
-            const bool sent = tdoa_radio_transmit(&frame);
+            const uint64_t start = main ? TDOA_SYNC_DELAY : TDOA_IMMEDIATE;
+            const bool sent = tdoa_radio_transmit(&frame, start, main, false);
             next = now + (tag ? 80000 + esp_random() % 40001 : SYNC_INTERVAL_US);
             listening = main && sent;
             if (sent) {

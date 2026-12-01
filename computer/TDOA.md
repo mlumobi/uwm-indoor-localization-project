@@ -1,8 +1,12 @@
 # Computer uplink TDoA dashboard
 
-The computer receives timestamp events from one main anchor. The main anchor also broadcasts clock-sync beacons and reports its own reception of tag blinks. Other anchors timestamp those beacons and blinks and send their reports to the main anchor. Tags communicate over UWB. The PC maps remote timestamps onto the main anchor's clock, then estimates tag positions on a floor map at a fixed tag height.
+The main anchor broadcasts its clock over UWB and timestamps tag blinks. Side anchors timestamp those beacons and blinks, then forward both sets of observations to the main anchor over UWB. The computer receives the combined timestamp stream over Wi-Fi or USB, aligns the observations to the main anchor's clock, and estimates tag positions at a fixed height.
 
 ## Run the simulation
+
+Select **Simulate tag** in the dashboard's **Tags** panel to show a moving demo tag alongside live tags. Drag its diamond marker or focus it and use the arrow keys to position it manually. It stays where you release it. Entering a danger zone creates a **Simulation** notification and an entry in the **Alarms** panel. Simulation alerts stay in the current browser tab. Select **Stop simulation** to remove the tag.
+
+To simulate the full UWB processing pipeline without hardware, use the command below.
 
 Use Python 3.10 or later from the repository root.
 
@@ -12,7 +16,7 @@ python computer/tdoa_dashboard.py --simulate
 
 Open [the TDoA dashboard](http://127.0.0.1:8767/). It labels the input as **Simulation** and generates DW3000-style timestamps for two moving tags with independent anchor clock drift and 40-bit wraparound. **Load floor plan** overlays a local image fitted to the configured rectangle. Orient the image with +X right and +Y up. Its edges should match the surveyed map bounds. The browser keeps the image for the current page session.
 
-Use **Start logging** and **End logging** to save a local session under `computer/logs/`. The session contains `events.jsonl`, `positions.csv`, `timing.csv`, and `layout.json`. The timing CSV records each corrected arrival-time difference in nanoseconds, including two-anchor observations before position solving is possible. The event log includes recent sync events to give replay clock context. `--log-dir` sets a different folder. To replay a session at its recorded pace, run:
+Open **Settings** to start or end session recording. The session folder under `computer/logs/` contains `events.jsonl`, `positions.csv`, `timing.csv`, `zone-entries.csv`, and `layout.json`. The timing CSV records corrected arrival-time differences in nanoseconds, including two-anchor observations before 2D positioning is possible. The event log includes recent sync events to give replay clock context. `--log-dir` sets a different folder. To replay a session at its recorded pace, run:
 
 ```sh
 python computer/tdoa_dashboard.py --replay path/to/events.jsonl
@@ -22,13 +26,21 @@ python computer/tdoa_dashboard.py --replay path/to/events.jsonl
 
 Select **Draw danger zone**, enter a name, and click each turning point in order on the map. **Undo point** removes the last point. **Finish zone** closes and saves the polygon. Use **Save name** in the sidebar to rename a zone. The app saves zones locally by layout and mode, so simulation, replay, and live zones have their own files.
 
-The first fresh position inside a zone triggers an alert, including when a tag is first seen there. Once a fresh position places the tag outside, a later entry can trigger another alert. Stale positions cannot trigger or reset an alert. Notifications appear at the top of the dashboard. **Zone entry history** retains the latest 100 entries in the current run and shows the tag, zone, and local time. Active recording sessions also save those entries to `zone-entries.csv` with UTC timestamps.
+The first fresh position inside a zone triggers an alert, including when a tag is first seen there. Once a fresh position places the tag outside, a later entry can trigger another alert. Stale positions cannot trigger or reset an alert. The **Alarms** widget displays the latest 100 entries with the tag, zone, and local time. The app saves all entries to `tdoa-alarms-live.sqlite3` in the log directory even when session recording is off. Simulation and replay use their own alarm databases.
 
 ## Connect a main anchor
 
-Use the boards' setup pages to [select the device TDoA roles](../firmware/README.md#uplink-tdoa) first. Set the secondary anchors to join the main anchor's Wi-Fi network. The main anchor aggregates their reports and exposes the same event format on USB and HTTP.
+Set the [TDoA roles and UWB report slots](../firmware/README.md#uplink-tdoa). Join the main anchor's setup Wi-Fi from the computer and start the dashboard.
 
-Copy `tdoa_layout.json` and fill in the surveyed antenna positions `[x, y, z]` in meters, the known tag height, the main anchor's Node ID, and the floor-map bounds `[min_x, min_y, max_x, max_y]`. One main anchor and one other anchor can exercise timestamp intake and synchronization. The PC needs observations from at least three synchronized anchors for a 2D fix. A fourth provides redundant observations for checking the fit.
+```sh
+python computer/tdoa_dashboard.py
+```
+
+Open [the dashboard](http://127.0.0.1:8767/) and select **Settings**. The default gateway is `http://192.168.4.1`. Enter the main anchor's Node ID, map bounds, and tag height above the map datum in meters. Add the side anchors by Node ID. Enter surveyed antenna positions in map coordinates or select **Enter side anchors relative to main** to enter signed offsets from the main anchor's antenna in the same X, Y, and Z axes. Save the settings before placing tags on the map. The PC needs at least three synchronized observations per blink for a 2D fix. A fourth provides redundant observations.
+
+The dashboard saves edits under `computer/logs/` by default. Use `--layout path/to/surveyed-layout.json` to load and edit a specific layout file. Saved danger zones belong to the selected layout.
+
+For timing calibration, record the tag at a measured position and compare each side anchor's median `delta_ns` in `timing.csv` to the expected side-minus-main propagation time. Enter the difference in **Timing offset to subtract (ns)** for that side anchor. Check the same offsets at a separate measured position. The recorded `timing.csv` contains the time differences before this offset correction, so it can be reused for calibration. The dashboard applies a constant-velocity Kalman filter to accepted XY fixes. In new recordings, `x_m` and `y_m` contain filtered positions and `raw_x_m` and `raw_y_m` contain the position fixes before smoothing. Danger-zone checks use the unsmoothed accepted fix.
 
 For USB, install `computer/requirements.txt` and choose the main anchor's serial device. Close other apps reading that port, including any TWR collector using it.
 
@@ -36,7 +48,7 @@ For USB, install `computer/requirements.txt` and choose the main anchor's serial
 python computer/tdoa_dashboard.py --port COM4 --layout path/to/surveyed-layout.json
 ```
 
-On macOS, pass the anchor's `/dev/cu.*` path. For Wi-Fi, join the main anchor's network and supply its base URL.
+On macOS, pass the anchor's `/dev/cu.*` path. To override the Wi-Fi URL on launch, pass its base URL.
 
 ```sh
 python computer/tdoa_dashboard.py --anchor-url http://192.168.4.1 --layout path/to/surveyed-layout.json
@@ -58,7 +70,7 @@ TDOA {"v":1,"type":"blink","gateway_boot":43,"tag":2001,"tag_boot":91,"seq":72,"
 - `tx_ticks` is the main anchor's actual adjusted beacon transmit timestamp. Each `ticks` is the receiving DW3000's adjusted RX timestamp. Use unsigned integer ticks from the full 40-bit counter, before any ESP32 or host-time conversion. Configure or calibrate antenna delays consistently across the radios.
 - Tag and anchor IDs are integers from 1 to 65534. Boot IDs and packet sequences are unsigned 32-bit integers. Change a boot ID whenever its radio timebase or sequence counter restarts. The main anchor's blink observation uses `boot` equal to `gateway_boot`.
 - Start with beacons every 200 ms. Keep each beacon-to-beacon interval below one second even when reports are missed. The PC uses two bracketing beacons for each remote anchor in the same boot, estimates its drift with the interval ratio, and adds the surveyed beacon propagation delay. It waits up to 1.1 seconds for synchronized observations, rejects poor fits, and leaves the tag's last accepted position available with its age.
-- The Wi-Fi gateway serves `GET /api/tdoa/events?after=CURSOR&boot=BOOT`. For the first poll the PC sends `after=0` and omits `boot`. Return `{"v":1,"gateway_boot":43,"cursor":125,"events":[...]}` with at most 64 ordered events per response and one cursor per gateway boot. Cursor 0 precedes the stream. Advance the cursor only through delivered records. If the requested boot differs, return the current boot and a page from its retained events. Keep the replay buffer short enough for near-live intake, ideally under two seconds. Return the same cursor with an empty event list when the PC is caught up. Return only events from the response's gateway boot.
+- The Wi-Fi gateway serves `GET /api/tdoa/events?after=CURSOR&boot=BOOT`. For the first poll the PC sends `after=0` and omits `boot`. The response includes the main anchor ID and a cursor scoped to the gateway boot, for example `{"v":1,"gateway_boot":43,"main_anchor_id":1003,"cursor":125,"events":[...]}`. A gateway reboot resets the cursor. Expired records may be skipped to keep intake near live.
 
 ## Hardware checks after firmware integration
 

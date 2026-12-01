@@ -20,6 +20,7 @@
 #include "node_dashboard.h"
 #include "ranging_log.h"
 #include "tdoa_gateway.h"
+#include "tdoa_radio.h"
 #include "uwb_ranging.h"
 
 #define SETTINGS_KEY "settings_v2"
@@ -46,12 +47,14 @@ typedef struct {
     uint16_t target_anchor_id;
     uint8_t tdoa_role;
     uint16_t tdoa_main_id;
-    char tdoa_main_ssid[16];
+    uint8_t tdoa_report_slot;
+    uint8_t reserved[15]; // Retains the flash layout of the old main-anchor SSID field.
 } node_settings_t;
 
 // The original settings blob ends immediately before target_anchor_id.
 _Static_assert(offsetof(node_settings_t, target_anchor_id) == 36, "Legacy settings layout changed");
 _Static_assert(offsetof(node_settings_t, tdoa_role) == 38, "TWR settings layout changed");
+_Static_assert(sizeof(node_settings_t) == 58, "TDoA settings layout changed");
 
 static const char *const TAG = "dashboard";
 static nvs_handle_t storage;
@@ -89,19 +92,6 @@ node_ranging_config_t node_dashboard_get_ranging_config(void)
 node_tdoa_config_t node_dashboard_get_tdoa_config(void)
 {
     return boot_tdoa_config;
-}
-
-static bool valid_gateway_ssid(const char *ssid)
-{
-    if (strnlen(ssid, sizeof(settings.tdoa_main_ssid)) != 10 || strncmp(ssid, "UWM-", 4) != 0) {
-        return false;
-    }
-    for (size_t i = 4; i < 10; ++i) {
-        if (!((ssid[i] >= '0' && ssid[i] <= '9') || (ssid[i] >= 'A' && ssid[i] <= 'F'))) {
-            return false;
-        }
-    }
-    return strcmp(ssid, setup_ssid) != 0;
 }
 
 static bool valid_label(const char *label)
@@ -142,13 +132,14 @@ static esp_err_t load_settings(uint16_t suggested_id)
             saved.target_anchor_id = 0;
         }
         if (saved.tdoa_role > TDOA_MAIN || (saved.tdoa_role == TDOA_SECONDARY &&
-            (saved.tdoa_main_id == 0 || saved.tdoa_main_id > NODE_ID_MAX || saved.tdoa_main_id == saved.id ||
-             !valid_gateway_ssid(saved.tdoa_main_ssid)))) {
+            (saved.tdoa_main_id == 0 || saved.tdoa_main_id > NODE_ID_MAX || saved.tdoa_main_id == saved.id))) {
             saved.tdoa_role = TDOA_OFF;
         }
         if (saved.tdoa_role != TDOA_SECONDARY) {
             saved.tdoa_main_id = 0;
-            saved.tdoa_main_ssid[0] = '\0';
+        }
+        if (saved.tdoa_role != TDOA_SECONDARY || saved.tdoa_report_slot > TDOA_REPORT_SLOTS) {
+            saved.tdoa_report_slot = 0;
         }
         settings = saved;
         return ESP_OK;
@@ -179,15 +170,13 @@ static esp_err_t serve_settings(httpd_req_t *request)
     const char *twr_role = settings.role == ROLE_ANCHOR ? "anchor" : "tag";
     const char *role = settings.tdoa_role == TDOA_MAIN ? "main" : settings.tdoa_role == TDOA_SECONDARY ? "anchor" :
                        settings.tdoa_role == TDOA_TAG ? "tag" : twr_role;
-    wifi_ap_record_t upstream;
-    bool joined = boot_tdoa_config.role == TDOA_SECONDARY && esp_wifi_sta_get_ap_info(&upstream) == ESP_OK;
     char json[420];
     snprintf(json, sizeof(json),
              "{\"label\":\"%s\",\"role\":\"%s\",\"id\":%u,\"targetAnchorId\":%u,"
-             "\"mode\":\"%s\",\"twrRole\":\"%s\",\"mainAnchorId\":%u,\"mainAnchorSsid\":\"%s\",\"mainAnchorConnected\":%s,\"restarting\":%s,"
+             "\"mode\":\"%s\",\"twrRole\":\"%s\",\"mainAnchorId\":%u,\"reportSlot\":%u,\"restarting\":%s,"
              "\"mac\":\"%s\",\"ssid\":\"%s\",\"radioId\":\"0x%08" PRIX32 "\"}",
              settings.label, role, settings.id, settings.target_anchor_id, settings.tdoa_role == TDOA_OFF ? "twr" : "tdoa",
-             twr_role, settings.tdoa_main_id, settings.tdoa_main_ssid, joined ? "true" : "false",
+             twr_role, settings.tdoa_main_id, settings.tdoa_report_slot,
              esp_timer_is_active(restart_timer) ? "true" : "false", mac_address, setup_ssid, (uint32_t)atomic_load(&radio_id));
     httpd_resp_set_type(request, "application/json");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
@@ -273,7 +262,7 @@ static bool parse_node_id(const char *text, uint16_t *id)
 
 static bool parse_settings(char *body, node_settings_t *parsed)
 {
-    // TWR keeps its original four fields. TDoA adds the main anchor's SSID for receivers.
+    // TWR keeps its original four fields. Side anchors add their UWB report slot.
     char *id = strchr(body, '\n');
     if (id == NULL) {
         return false;
@@ -285,12 +274,12 @@ static bool parse_settings(char *body, node_settings_t *parsed)
     }
     *label++ = '\0';
     char *target = strchr(label, '\n');
-    char *ssid = NULL;
+    char *slot = NULL;
     if (target != NULL) {
         *target++ = '\0';
-        ssid = strchr(target, '\n');
-        if (ssid != NULL) {
-            *ssid++ = '\0';
+        slot = strchr(target, '\n');
+        if (slot != NULL) {
+            *slot++ = '\0';
         }
     }
 
@@ -315,16 +304,17 @@ static bool parse_settings(char *body, node_settings_t *parsed)
         parsed->role = settings.role;
         parsed->target_anchor_id = settings.target_anchor_id != parsed->id ? settings.target_anchor_id : 0;
         if (parsed->tdoa_role == TDOA_SECONDARY) {
+            uint16_t report_slot;
             if (target == NULL || !parse_node_id(target, &parsed->tdoa_main_id) || parsed->tdoa_main_id == parsed->id ||
-                ssid == NULL || !valid_gateway_ssid(ssid)) {
+                slot == NULL || !parse_node_id(slot, &report_slot) || report_slot > TDOA_REPORT_SLOTS) {
                 return false;
             }
-            strcpy(parsed->tdoa_main_ssid, ssid);
-        } else if ((target != NULL && *target) || (ssid != NULL && *ssid)) {
+            parsed->tdoa_report_slot = report_slot;
+        } else if ((target != NULL && *target) || (slot != NULL && *slot)) {
             return false;
         }
     } else {
-        if (ssid != NULL) {
+        if (slot != NULL) {
             return false;
         }
         if (target == NULL && parsed->role == ROLE_TAG) {
@@ -375,7 +365,7 @@ static esp_err_t save_settings(httpd_req_t *request)
     }
 
     bool tdoa_changed = settings.tdoa_role != updated.tdoa_role || settings.tdoa_main_id != updated.tdoa_main_id ||
-                        strcmp(settings.tdoa_main_ssid, updated.tdoa_main_ssid) != 0;
+                        settings.tdoa_report_slot != updated.tdoa_report_slot;
     bool needs_restart = tdoa_changed || (updated.tdoa_role != TDOA_OFF && settings.id != updated.id);
     if (!tdoa_changed && settings.role == updated.role && settings.id == updated.id &&
         settings.target_anchor_id == updated.target_anchor_id &&
@@ -410,23 +400,6 @@ static void restart_board(void *arg)
     esp_restart();
 }
 
-static void connect_to_main(void *arg, esp_event_base_t base, int32_t event, void *data)
-{
-    (void)arg;
-    if (base == WIFI_EVENT && event == WIFI_EVENT_STA_DISCONNECTED) {
-        const wifi_event_sta_disconnected_t *disconnected = data;
-        static uint8_t last_reason;
-        if (last_reason != disconnected->reason) {
-            last_reason = disconnected->reason;
-            ESP_LOGW(TAG, "Main anchor Wi-Fi disconnected (reason %u)", last_reason);
-        }
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_connect());
-    } else if (base == IP_EVENT && event == IP_EVENT_STA_GOT_IP) {
-        const ip_event_got_ip_t *got_ip = data;
-        ESP_LOGI(TAG, "Main anchor Wi-Fi link up at " IPSTR, IP2STR(&got_ip->ip_info.ip));
-    }
-}
-
 esp_err_t node_dashboard_start(void)
 {
     uint8_t mac[6];
@@ -442,7 +415,8 @@ esp_err_t node_dashboard_start(void)
     ESP_RETURN_ON_ERROR(nvs_flash_init(), TAG, "initialize NVS");
     ESP_RETURN_ON_ERROR(nvs_open("uwm_node", NVS_READWRITE, &storage), TAG, "open node settings");
     ESP_RETURN_ON_ERROR(load_settings(suggested_id), TAG, "load node settings");
-    boot_tdoa_config = (node_tdoa_config_t){.role = settings.tdoa_role, .id = settings.id, .main_id = settings.tdoa_main_id};
+    boot_tdoa_config = (node_tdoa_config_t){.role = settings.tdoa_role, .id = settings.id,
+        .main_id = settings.tdoa_main_id, .report_slot = settings.tdoa_report_slot};
     update_ranging_config();
     const esp_timer_create_args_t restart = {.callback = restart_board, .name = "settings_restart"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&restart, &restart_timer), TAG, "create settings timer");
@@ -458,18 +432,13 @@ esp_err_t node_dashboard_start(void)
     esp_netif_t *ap_netif = esp_netif_create_default_wifi_ap();
     ESP_RETURN_ON_FALSE(ap_netif != NULL, ESP_ERR_NO_MEM, TAG, "create access point interface");
     if (secondary) {
-        // Keep the setup AP off the subnet used by the main anchor's AP.
+        // Keep the existing address for a side anchor's setup page.
         const esp_netif_ip_info_t setup_ip = {.ip.addr = ESP_IP4TOADDR(192, 168, 5, 1),
                                               .gw.addr = ESP_IP4TOADDR(192, 168, 5, 1),
                                               .netmask.addr = ESP_IP4TOADDR(255, 255, 255, 0)};
         ESP_RETURN_ON_ERROR(esp_netif_dhcps_stop(ap_netif), TAG, "stop setup DHCP server");
         ESP_RETURN_ON_ERROR(esp_netif_set_ip_info(ap_netif, &setup_ip), TAG, "set setup AP address");
         ESP_RETURN_ON_ERROR(esp_netif_dhcps_start(ap_netif), TAG, "start setup DHCP server");
-        ESP_RETURN_ON_FALSE(esp_netif_create_default_wifi_sta() != NULL, ESP_ERR_NO_MEM, TAG, "create anchor station");
-        ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, connect_to_main, NULL),
-                            TAG, "register station event handler");
-        ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, connect_to_main, NULL),
-                            TAG, "register station address handler");
     }
     wifi_init_config_t wifi_init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&wifi_init), TAG, "initialize Wi-Fi");
@@ -484,18 +453,9 @@ esp_err_t node_dashboard_start(void)
     };
     memcpy(wifi.ap.ssid, setup_ssid, strlen(setup_ssid));
     wifi.ap.ssid_len = strlen(setup_ssid);
-    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(secondary ? WIFI_MODE_APSTA : WIFI_MODE_AP), TAG, "select Wi-Fi mode");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_AP), TAG, "select Wi-Fi mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_AP, &wifi), TAG, "configure access point");
-    if (secondary) {
-        wifi_config_t sta = {.sta = {.password = SETUP_PASSWORD, .channel = 1, .threshold.authmode = WIFI_AUTH_WPA2_PSK}};
-        memcpy(sta.sta.ssid, settings.tdoa_main_ssid, strlen(settings.tdoa_main_ssid));
-        ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &sta), TAG, "configure the main anchor network");
-    }
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start Wi-Fi");
-    if (secondary) {
-        ESP_LOGI(TAG, "Joining main anchor %u on %s", settings.tdoa_main_id, settings.tdoa_main_ssid);
-        ESP_RETURN_ON_ERROR(esp_wifi_connect(), TAG, "connect to main anchor");
-    }
 
     httpd_config_t http = HTTPD_DEFAULT_CONFIG();
     http.lru_purge_enable = true;

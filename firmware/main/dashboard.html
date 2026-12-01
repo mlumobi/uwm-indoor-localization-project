@@ -142,9 +142,9 @@
               <input id="main-anchor-id" type="number" min="1" max="65534" step="1" required>
             </div>
             <div class="field">
-              <label for="main-anchor-ssid">Main anchor Wi-Fi network</label>
-              <input id="main-anchor-ssid" maxlength="10" pattern="UWM-[0-9A-F]{6}" placeholder="UWM-XXXXXX" required>
-              <p class="help">Use the network name shown on the main anchor’s setup page.</p>
+              <label for="report-slot">UWB report slot</label>
+              <input id="report-slot" type="number" min="1" max="7" step="1" required>
+              <p class="help">Give each side anchor a different slot from 1 to 7.</p>
             </div>
           </fieldset>
         </fieldset>
@@ -160,7 +160,7 @@
         <div><dt>ESP32 MAC address</dt><dd class="id" id="mac">—</dd></div>
         <div><dt>DWM3000 device ID</dt><dd class="id" id="radio">—</dd></div>
         <div><dt>SPI status</dt><dd id="spi">Checking…</dd></div>
-        <div id="uplink-details" hidden><dt>Main anchor Wi-Fi</dt><dd id="uplink-status"></dd></div>
+        <div id="uplink-details" hidden><dt>UWB report slot</dt><dd id="uplink-status"></dd></div>
       </dl>
       <button type="button" id="refresh">Refresh board status</button>
     </section>
@@ -185,7 +185,7 @@
     const targetAnchorInput = document.getElementById("target-anchor-id");
     const mainFields = document.getElementById("main-anchor-fields");
     const mainId = document.getElementById("main-anchor-id");
-    const mainSsid = document.getElementById("main-anchor-ssid");
+    const reportSlot = document.getElementById("report-slot");
     const maxRangeAgeMs = 3000;
     let settingsLoaded = false;
     let savedTargetAnchorId = 0;
@@ -206,8 +206,8 @@
       const secondary = data.mode === "tdoa" && data.role === "anchor";
       document.getElementById("uplink-details").hidden = !secondary;
       if (secondary) {
-        document.getElementById("uplink-status").textContent = data.mainAnchorConnected ?
-          `Connected to ${data.mainAnchorSsid}` : `Waiting for ${data.mainAnchorSsid}`;
+        document.getElementById("uplink-status").textContent = data.reportSlot ?
+          `Slot ${data.reportSlot} toward anchor ${data.mainAnchorId}` : "Assign a slot to enable UWB reports.";
       }
     }
 
@@ -218,7 +218,7 @@
       targetAnchorField.hidden = targetAnchorInput.disabled = isTdoa || role !== "tag";
       mainFields.hidden = mainFields.disabled = !isTdoa || role !== "anchor";
       document.getElementById("role-help").textContent = isTdoa ?
-        "A tag broadcasts blinks. An anchor receives them. The main anchor sends sync beacons and forwards observations to the computer." :
+        "A tag broadcasts blinks. Side anchors report receptions over UWB. The main anchor broadcasts clock sync and streams observations to the computer." :
         "A tag initiates a range measurement. An anchor responds.";
     }
 
@@ -233,7 +233,7 @@
       savedTargetAnchorId = data.targetAnchorId || 0;
       targetAnchorInput.value = savedTargetAnchorId || "";
       mainId.value = data.mainAnchorId || "";
-      mainSsid.value = data.mainAnchorSsid || "";
+      reportSlot.value = data.reportSlot || "";
       updateModeFields();
       settingsLoaded = true;
     }
@@ -312,7 +312,7 @@
         return;
       }
       const body = (isTdoa ? [`tdoa-${role}`, id, label, secondary ? mainId.valueAsNumber : "",
-        secondary ? mainSsid.value.trim().toUpperCase() : ""] : [role, id, label, target]).join("\n");
+        secondary ? reportSlot.valueAsNumber : ""] : [role, id, label, target]).join("\n");
       fields.disabled = save.disabled = refresh.disabled = true;
       message("Saving…");
       try {

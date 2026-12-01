@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import sqlite3
 import tempfile
 from collections import deque
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -90,13 +92,24 @@ def polygon(value, bounds):
 class DangerZones:
     def __init__(self, directory, layout, mode):
         self.bounds = layout.bounds
-        layout_key = hashlib.sha256(json.dumps(layout.as_json(), sort_keys=True).encode()).hexdigest()[:16]
+        layout_key = hashlib.sha256(json.dumps(layout.geometry_json(), sort_keys=True).encode()).hexdigest()[:16]
         self.path = directory / f"tdoa-zones-{mode}-{layout_key}.json"
+        self.alarm_path = directory / f"tdoa-alarms-{mode}.sqlite3"
         self.zones = {}
         self.inside = set()
         self.entries = deque(maxlen=100)
         self.epoch = uuid4().hex
         self.event_id = 0
+        self.alarm_error = ""
+        if self.alarm_path.exists():
+            try:
+                with closing(sqlite3.connect(self.alarm_path)) as db:
+                    for identifier, payload in db.execute("SELECT id, payload FROM alarms ORDER BY id DESC LIMIT 100"):
+                        self.entries.append({**json.loads(payload), "id": identifier})
+                if self.entries:
+                    self.event_id = self.entries[0]["id"]
+            except (OSError, sqlite3.Error, ValueError) as error:
+                self.alarm_error = str(error)
         if self.path.exists():
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(saved, list) or len(saved) > MAX_ZONES:
@@ -156,7 +169,17 @@ class DangerZones:
                              "at": timestamp(), "x": fix["x"], "y": fix["y"]}
                     self.entries.appendleft(event)
                     events.append(event)
+        if events:
+            try:
+                self.alarm_path.parent.mkdir(parents=True, exist_ok=True)
+                with closing(sqlite3.connect(self.alarm_path)) as db, db:
+                    db.execute("CREATE TABLE IF NOT EXISTS alarms (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+                    db.executemany("INSERT INTO alarms (payload) VALUES (?)",
+                                   ((json.dumps(event, ensure_ascii=False),) for event in events))
+            except (OSError, sqlite3.Error) as error:
+                self.alarm_error = str(error)
         return events
 
     def snapshot(self):
-        return {"zones": list(self.zones.values()), "entries": list(self.entries), "entry_epoch": self.epoch}
+        return {"zones": list(self.zones.values()), "entries": list(self.entries), "entry_epoch": self.epoch,
+                "alarm_error": self.alarm_error}

@@ -45,10 +45,16 @@ class ZoneTests(unittest.TestCase):
             self.assertFalse(update(0, 10))
             self.assertEqual(update(2, 11)[0]["zone_name"], "Forklift lane")
             self.assertEqual(zones.snapshot()["entries"][-1]["zone_name"], "Loading bay")
-            self.assertEqual(DangerZones(directory, layout, "simulation").zones[identifier]["name"], "Forklift lane")
-            self.assertFalse(DangerZones(directory, layout, "live").zones)
+            restored = DangerZones(directory, layout, "simulation")
+            self.assertEqual(restored.zones[identifier]["name"], "Forklift lane")
+            self.assertEqual(restored.snapshot()["entries"], zones.snapshot()["entries"])
+            live = DangerZones(directory, layout, "live")
+            self.assertFalse(live.zones)
+            self.assertFalse(live.snapshot()["entries"])
             zones.delete(identifier)
-            self.assertFalse(DangerZones(directory, layout, "simulation").zones)
+            restored = DangerZones(directory, layout, "simulation")
+            self.assertFalse(restored.zones)
+            self.assertEqual(len(restored.snapshot()["entries"]), 3)
 
 
 if __name__ == "__main__":

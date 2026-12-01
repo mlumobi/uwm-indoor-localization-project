@@ -12,6 +12,10 @@ TICK_MODULUS = 1 << 40
 MAX_SYNC_TICKS = TICK_HZ
 WAIT_SECONDS = 1.1
 STALE_SECONDS = 1.0
+PAIR_DISTANCE_MARGIN_M = 0.05
+EDGE_RESIDUAL_LIMIT_M = 0.02
+POSITION_MEASUREMENT_VARIANCE = 0.10**2
+POSITION_ACCELERATION_VARIANCE = 0.50**2
 
 
 def tick_span(later, earlier):
@@ -29,6 +33,7 @@ class Layout:
     height: float
     main: int
     anchors: dict
+    timing_offsets_ns: dict = field(default_factory=dict)
 
     @classmethod
     def parse(cls, data):
@@ -42,9 +47,21 @@ class Layout:
                 any(not 1 <= key <= 65534 or len(point) != 3 or not all(map(math.isfinite, point))
                     for key, point in anchors.items())):
             raise ValueError("Check the map bounds, fixed tag height, main anchor and anchor coordinates")
-        return cls(bounds, height, main, anchors)
+        raw_offsets = data.get("timing_offsets_ns", {})
+        offsets = {int(key): float(value) for key, value in raw_offsets.items()}
+        if (len(offsets) != len(raw_offsets) or
+                any(anchor == main or anchor not in anchors or not math.isfinite(value)
+                    for anchor, value in offsets.items())):
+            raise ValueError("Enter finite timing offsets for side anchors only.")
+        return cls(bounds, height, main, anchors, {anchor: value for anchor, value in offsets.items() if value})
 
     def as_json(self):
+        layout = self.geometry_json()
+        if self.timing_offsets_ns:
+            layout["timing_offsets_ns"] = self.timing_offsets_ns
+        return layout
+
+    def geometry_json(self):
         return {"bounds_m": self.bounds, "tag_height_m": self.height,
                 "main_anchor_id": self.main, "anchors": self.anchors}
 
@@ -57,9 +74,10 @@ def centered(values):
 def solve_position(layout, arrivals):
     """Return (x, y, residual RMS) or raise if the geometry or fit is unreliable."""
     points = [layout.anchors[anchor] for anchor in arrivals]
-    observed = centered([ticks * METERS_PER_TICK for ticks in arrivals.values()])
+    observed = centered([ticks * METERS_PER_TICK - layout.timing_offsets_ns.get(anchor, 0) * (C * 1e-9)
+                         for anchor, ticks in arrivals.items()])
     for i, point in enumerate(points):
-        if any(abs(observed[i] - observed[j]) > math.dist(point, other) + 0.5
+        if any(abs(observed[i] - observed[j]) > math.dist(point, other) + PAIR_DISTANCE_MARGIN_M
                for j, other in enumerate(points[:i])):
             raise ValueError("Arrival difference exceeds anchor separation")
 
@@ -102,6 +120,8 @@ def solve_position(layout, arrivals):
     rms, x, y, geometry = fits[0]
     if rms > 0.35:
         raise ValueError("Large position-fit residual")
+    if rms > EDGE_RESIDUAL_LIMIT_M and (x in (x0, x1) or y in (y0, y1)):
+        raise ValueError("Timing fit reaches map boundary")
     if geometry < 0.001:
         raise ValueError("Weak anchor geometry")
     if any(error <= rms + 0.015 and math.hypot(x - px, y - py) > 0.35 for error, px, py, _ in fits[1:]):
@@ -141,12 +161,63 @@ def parse_event(value):
 
 
 @dataclass
+class AxisKalman:
+    position: float
+    velocity: float = 0.0
+    position_variance: float = POSITION_MEASUREMENT_VARIANCE
+    covariance: float = 0.0
+    velocity_variance: float = 0.25
+
+    def update(self, measured, dt):
+        position = self.position + dt * self.velocity
+        q = POSITION_ACCELERATION_VARIANCE
+        p = self.position_variance + 2 * dt * self.covariance + dt**2 * self.velocity_variance + q * dt**4 / 4
+        cross = self.covariance + dt * self.velocity_variance + q * dt**3 / 2
+        velocity = self.velocity_variance + q * dt**2
+        innovation_variance = p + POSITION_MEASUREMENT_VARIANCE
+        position_gain = p / innovation_variance
+        velocity_gain = cross / innovation_variance
+        innovation = measured - position
+        self.position = position + position_gain * innovation
+        self.velocity += velocity_gain * innovation
+        self.position_variance = (1 - position_gain) * p
+        self.covariance = (1 - position_gain) * cross
+        self.velocity_variance = velocity - velocity_gain * cross
+        return self.position
+
+
+@dataclass
+class PositionKalman:
+    ticks: int
+    x: AxisKalman
+    y: AxisKalman
+
+    @classmethod
+    def start(cls, ticks, x, y):
+        return cls(ticks, AxisKalman(x), AxisKalman(y))
+
+    def update(self, ticks, x, y, bounds):
+        dt = tick_difference(ticks, self.ticks) / TICK_HZ
+        if dt <= 0:
+            return None
+        if dt >= STALE_SECONDS:
+            return self.start(ticks, x, y)
+        self.ticks = ticks
+        filtered_x = self.x.update(x, dt)
+        filtered_y = self.y.update(y, dt)
+        if not (bounds[0] <= filtered_x <= bounds[2] and bounds[1] <= filtered_y <= bounds[3]):
+            return self.start(ticks, x, y)
+        return self
+
+
+@dataclass
 class Tag:
     boot: int
     last_seen: float
     status: str = "Waiting for position"
     fix: dict | None = None
     trail: deque = field(default_factory=lambda: deque(maxlen=75))
+    position_filter: PositionKalman | None = None
 
 
 class Tracker:
@@ -258,11 +329,20 @@ class Tracker:
                 tag.status = str(error)
                 self.counts["rejected"] += 1
                 continue
-            fix = {"tag": tag_id, "tag_boot": boot, "seq": seq, "x": x, "y": y, "rms": rms,
+            reference = self.layout.main if self.layout.main in aligned else min(aligned)
+            ticks = round(self.syncs[-1][1] + aligned[reference]) % TICK_MODULUS
+            filtered = (tag.position_filter.update(ticks, x, y, self.layout.bounds)
+                        if tag.position_filter and arrival - tag.fix["at"] < STALE_SECONDS
+                        else PositionKalman.start(ticks, x, y))
+            if filtered is None:
+                continue
+            tag.position_filter = filtered
+            fix = {"tag": tag_id, "tag_boot": boot, "seq": seq, "x": filtered.x.position,
+                   "y": filtered.y.position, "raw_x": x, "raw_y": y, "rms": rms,
                    "anchors": sorted(aligned), "at": arrival}
             tag.status = "Position available"
             tag.fix = fix
-            tag.trail.append((x, y))
+            tag.trail.append((fix["x"], fix["y"]))
             self.counts["fix"] += 1
             fixes.append(fix)
         return fixes, timing

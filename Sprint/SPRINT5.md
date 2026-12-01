@@ -1,4 +1,4 @@
-# Sprint 5 · Stabilize TWR distances
+# Sprint 5 · TWR stabilization and uplink TDoA
 
 ## Implementation
 
@@ -28,3 +28,23 @@ Flash the tags with the [standard ESP32-C3 firmware](../firmware/README.md#two-w
 ## TWR bench results
 
 See the [TWR filter experiments](experiments/twr-filter/README.md) for raw logs, plots, and replay results. Use Tag 1008 for the initial hardware trial of these settings before flashing additional tags.
+
+## Uplink TDoA implementation
+
+- The main anchor broadcasts its 40-bit DW3000 transmit timestamp over UWB every 200 ms. Each side anchor timestamps sync beacons and tag blinks and sends its observations back to the main anchor over UWB in a unique report slot.
+- The main anchor aggregates the timestamps and serves them over Wi-Fi or USB. The computer aligns them to the main anchor's clock, accounts for beacon propagation delay using surveyed anchor positions, and solves a 2D tag position at a configured height when at least three synchronized anchors report the blink.
+- The dashboard shows tag positions on a floor map and provides a toggleable **Settings** side panel for the gateway URL, map bounds, tag height, and surveyed anchor coordinates. Side anchor coordinates can be entered as map positions or as X, Y, and Z offsets from the main anchor. The **Alarms** widget shows danger-zone entries and reloads saved entries after restart, including entries recorded while session logging was off.
+
+See the [board setup and UWB report slots](../firmware/README.md#uplink-tdoa) and the [computer dashboard setup](../computer/TDOA.md#connect-a-main-anchor).
+
+### Verification and hardware acceptance
+
+All five computer tests passed. A mocked gateway stream produced two position fixes within 2 cm of the synthetic ground truth. The settings panel's relative coordinate conversion and the reloading of saved settings and alarms were also verified. The 2 cm result measures the software test case.
+
+On December 1, 2026, serial counters showed that the side anchors heard tag blinks but missed their UWB report slots. The main anchor also failed 18 of its first 20 sync attempts. The firmware now samples the DW3000 system time after leaving receive mode to schedule main-anchor sync. Side anchors use the ESP32 timer to decide when to arm and the DW3000 receive timestamp to schedule the actual UWB transmission.
+
+The corrected firmware built in ESP-IDF and flashed successfully to main anchor `1111` (COM3), side anchor `3333` (COM7, slot 1), and side anchor `4444` (COM6, slot 2). One main-anchor sample showed 70 sync transmissions, zero sync failures, and 136 accepted UWB reports. After reconnecting the computer to the main anchor's Wi-Fi, the dashboard showed both side anchors receiving, 27 fixes, and a live three-anchor estimate for tag `8888`. Surveyed accuracy and the 1 ns timing gate remain to be measured.
+
+1. Flash the same firmware on the main anchor, side anchors, and tags. Give each side anchor a unique UWB report slot and connect the computer to the main anchor's Wi-Fi.
+2. With one tag and two surveyed anchors, measure blink reception and corrected timing at known positions. Apply the project timing gate of at least 95% matched reception and a 95th-percentile absolute timing residual of at most 1 ns at each test position.
+3. Add the third surveyed anchor and a second tag. Check both map tracks at known positions, then move each tag into and out of a danger zone. Verify that each entry appears in **Alarms** and remains visible after a dashboard restart with session logging off.

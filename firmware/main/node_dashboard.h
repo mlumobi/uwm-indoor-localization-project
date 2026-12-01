@@ -16,6 +16,7 @@ typedef struct {
     node_tdoa_role_t role;
     uint16_t id;
     uint16_t main_id;
+    uint8_t report_slot;
 } node_tdoa_config_t;
 
 esp_err_t node_dashboard_start(void);
