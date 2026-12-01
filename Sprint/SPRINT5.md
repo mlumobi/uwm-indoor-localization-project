@@ -43,8 +43,27 @@ All five computer tests passed. A mocked gateway stream produced two position fi
 
 On December 1, 2026, serial counters showed that the side anchors heard tag blinks but missed their UWB report slots. The main anchor also failed 18 of its first 20 sync attempts. The firmware now samples the DW3000 system time after leaving receive mode to schedule main-anchor sync. Side anchors use the ESP32 timer to decide when to arm and the DW3000 receive timestamp to schedule the actual UWB transmission.
 
-The corrected firmware built in ESP-IDF and flashed successfully to main anchor `1111` (COM3), side anchor `3333` (COM7, slot 1), and side anchor `4444` (COM6, slot 2). One main-anchor sample showed 70 sync transmissions, zero sync failures, and 136 accepted UWB reports. After reconnecting the computer to the main anchor's Wi-Fi, the dashboard showed both side anchors receiving, 27 fixes, and a live three-anchor estimate for tag `8888`. Surveyed accuracy and the 1 ns timing gate remain to be measured.
+The corrected firmware built in ESP-IDF and flashed successfully to main anchor `1111` (COM3), side anchor `3333` (COM7, slot 1), and side anchor `4444` (COM6, slot 2). One main-anchor sample showed 70 sync transmissions, zero sync failures, and 136 accepted UWB reports. After reconnecting the computer to the main anchor's Wi-Fi, the dashboard showed both side anchors receiving, 27 fixes, and a live three-anchor estimate for tag `8888`. The stationary localization results appear below. The 1 ns timing gate remains open.
 
 1. Flash the same firmware on the main anchor, side anchors, and tags. Give each side anchor a unique UWB report slot and connect the computer to the main anchor's Wi-Fi.
 2. With one tag and two surveyed anchors, measure blink reception and corrected timing at known positions. Apply the project timing gate of at least 95% matched reception and a 95th-percentile absolute timing residual of at most 1 ns at each test position.
 3. Add the third surveyed anchor and a second tag. Check both map tracks at known positions, then move each tag into and out of a danger zone. Verify that each entry appears in **Alarms** and remains visible after a dashboard restart with session logging off.
+
+## Stationary TDoA localization results
+
+On December 1, 2026, tag `8888` was tested at five surveyed positions using anchors `1111`, `3333`, and `4444`. Each location contributed its first 271 valid paired fixes from the selected stationary interval, for 1,355 pairs in total. Precision is the 2D RMS scatter about each stream's mean at that location. Accuracy is the 2D RMSE from the surveyed tag position. Both metrics use valid fixes.
+
+| Point | Surveyed XY (m) | Raw precision (cm) | Kalman precision (cm) | Raw RMSE (cm) | Kalman RMSE (cm) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 · Bottom midpoint | (3.335, 3.000) | 4.55 | **2.68** | 14.21 | 13.72 |
+| 2 · Right midpoint | (4.000, 4.000) | 4.78 | 3.02 | 9.61 | 8.91 |
+| 3 · Diagonal midpoint | (3.335, 4.000) | 17.70 | 9.17 | 19.52 | 12.18 |
+| 4 · Upper-left corner | (2.670, 5.000) | 12.84 | 8.63 | 18.95 | 16.50 |
+| 5 · Left midpoint | (2.670, 4.000) | 7.74 | 4.10 | 8.44 | **5.24** |
+| **Pooled** | | **10.78** | **6.19** | **14.87** | **11.96** |
+
+Kalman filtering reduced pooled position scatter by about 43% and pooled RMSE by about 20%. The bottom midpoint gave the best repeatability, and the left midpoint gave the best accuracy. These results characterize stationary fixes from one tag. Coverage during movement and performance with multiple tags remain to be evaluated.
+
+![Poster XY plot showing anchors, surveyed test points, and raw and Kalman fixes](experiments/stationary-tdoa/tdoa-poster-conclusion.png)
+
+[Paired measurement CSV](experiments/stationary-tdoa/tdoa-five-point-data.csv) · [XY test layout and fixes](experiments/stationary-tdoa/tdoa-movement-raw-kalman-overlay.png) · [Hardware protocol](experiments/stationary-tdoa/HARDWARE.md)

@@ -1,0 +1,10 @@
+{
+  "tag_id": null,
+  "runs": [
+    {"site": "P1", "session": "path/to/recording-1", "true_x_m": null, "true_y_m": null, "attempted_blinks": null},
+    {"site": "P2", "session": "path/to/recording-2", "true_x_m": null, "true_y_m": null, "attempted_blinks": null},
+    {"site": "P3", "session": "path/to/recording-3", "true_x_m": null, "true_y_m": null, "attempted_blinks": null},
+    {"site": "P4", "session": "path/to/recording-4", "true_x_m": null, "true_y_m": null, "attempted_blinks": null},
+    {"site": "P5", "session": "path/to/recording-5", "true_x_m": null, "true_y_m": null, "attempted_blinks": null}
+  ]
+}
