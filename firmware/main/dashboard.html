@@ -186,8 +186,6 @@
     const mainFields = document.getElementById("main-anchor-fields");
     const mainId = document.getElementById("main-anchor-id");
     const mainSsid = document.getElementById("main-anchor-ssid");
-    const dwTimeUnitSeconds = 1 / 499.2e6 / 128;
-    const propagationSpeedMetersPerSecond = 299702547;
     const maxRangeAgeMs = 3000;
     let settingsLoaded = false;
     let savedTargetAnchorId = 0;
@@ -263,17 +261,8 @@
       }
     }
 
-    function distanceMeters(sample) {
-      const { roundATicks, roundBTicks, replyATicks, replyBTicks } = sample;
-      // The products can exceed Number's exact integer range before subtraction.
-      const numerator = BigInt(roundATicks) * BigInt(roundBTicks) -
-        BigInt(replyATicks) * BigInt(replyBTicks);
-      const tofTicks = Number(numerator) / (roundATicks + roundBTicks + replyATicks + replyBTicks);
-      return tofTicks * dwTimeUnitSeconds * propagationSpeedMetersPerSecond;
-    }
-
     function displayRange(message, sample = null) {
-      distance.textContent = sample === null ? "—" : distanceMeters(sample).toFixed(3);
+      distance.textContent = sample === null ? "-" : (sample.distanceMm / 1000).toFixed(3);
       if (rangeStatus.textContent !== message) rangeStatus.textContent = message;
       rangePair.hidden = sample === null;
       rangePair.textContent = sample === null ? "" :
@@ -297,7 +286,7 @@
           const anchor = savedTargetAnchorId ? `Anchor ${savedTargetAnchorId}` : "the anchor";
           displayRange(`No recent exchange. Check that ${anchor} is powered and in range.`);
         } else {
-          displayRange("Uncalibrated estimate", sample);
+          displayRange(`Kalman-filtered estimate (uncalibrated). Raw ${(sample.rawDistanceMm / 1000).toFixed(3)} m.`, sample);
         }
       } catch (error) {
         displayRange("Could not read ranging data. Check your Wi-Fi connection.");

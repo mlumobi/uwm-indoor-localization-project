@@ -4,7 +4,7 @@ An EC601 course project to build and evaluate an indoor location system for tagg
 
 This is a one-person project. Mingjin Lu is responsible for hardware integration, firmware, localization software, evaluation, and documentation, with AI assistance.
 
-**Status:** Proposal stage. This repository currently contains the project proposal and reference documents. Firmware, localization software, and measured performance results are not yet included. Accuracy, update rate, and reliability values below are proposed targets, not demonstrated capabilities.
+**Status:** Sprint 5 adds Kalman filtering to TWR distance measurements. See [Sprint 5](Sprint/SPRINT5.md) for the flash and bench checks and [Sprint 3–4](Sprint/Sprint3-4.md) for the previous hardware results. The evaluation targets below are from the project proposal.
 
 ## Five Ws and How
 

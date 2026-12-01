@@ -17,6 +17,7 @@
 #include "node_dashboard.h"
 #include "ranging_log.h"
 #include "tdoa_gateway.h"
+#include "twr_kalman.h"
 #include "uwb_ranging.h"
 #ifdef UWM_TDOA_BENCH
 #include "tdoa_bench.h"
@@ -358,7 +359,12 @@ static bool read_reply(const frame_t *sent, message_t type, frame_t *reply, uint
     }
 }
 
-static bool range_tag(uint16_t id, uint16_t target_anchor_id, uint8_t sequence)
+static int32_t round_millimeters(double millimeters)
+{
+    return (int32_t)(millimeters + (millimeters < 0 ? -0.5 : 0.5));
+}
+
+static bool range_tag(uint16_t id, uint16_t target_anchor_id, uint8_t sequence, twr_kalman_t *filter)
 {
     frame_t poll = {
         .source = id, .destination = target_anchor_id == 0 ? BROADCAST_ADDRESS : target_anchor_id,
@@ -400,6 +406,24 @@ static bool range_tag(uint16_t id, uint16_t target_anchor_id, uint8_t sequence)
         return false;
     }
 
+    int64_t completed_at_us = esp_timer_get_time();
+    int64_t numerator = (int64_t)round_a * round_b - (int64_t)reply_a * reply_b;
+    double tof_ticks = numerator / ((double)round_a + round_b + reply_a + reply_b);
+    double meters = tof_ticks * DWT_TIME_UNITS * 299702547.0;
+    double millimeters = meters * 1000;
+    if (!(millimeters >= -MAX_DISTANCE_MM && millimeters <= MAX_DISTANCE_MM)) {
+        ESP_LOGW(TAG, "Rejecting anchor %u seq %u raw range of %.3f m", report.source, sequence, meters);
+        return false;
+    }
+
+    double filtered_m = twr_kalman_update(filter, report.source, completed_at_us, meters);
+    frame_t result = final;
+    result.type = RESULT;
+    result.distance_mm = round_millimeters(filtered_m * 1000);
+    if (!send_frame(&result, false)) {
+        ESP_LOGW(TAG, "TWR result TX did not finish for anchor %u seq %u", result.destination, sequence);
+    }
+
     store_sample((uwb_twr_sample_t){
         .tag_id = id,
         .anchor_id = report.source,
@@ -408,21 +432,10 @@ static bool range_tag(uint16_t id, uint16_t target_anchor_id, uint8_t sequence)
         .reply_a_ticks = reply_a,
         .round_b_ticks = round_b,
         .reply_b_ticks = reply_b,
-        .completed_at_us = esp_timer_get_time(),
+        .raw_distance_mm = round_millimeters(millimeters),
+        .distance_mm = result.distance_mm,
+        .completed_at_us = completed_at_us,
     });
-
-    int64_t numerator = (int64_t)round_a * round_b - (int64_t)reply_a * reply_b;
-    double tof_ticks = numerator / ((double)round_a + round_b + reply_a + reply_b);
-    double meters = tof_ticks * DWT_TIME_UNITS * 299702547.0;
-    double millimeters = meters * 1000;
-    if (millimeters >= -MAX_DISTANCE_MM && millimeters <= MAX_DISTANCE_MM) {
-        frame_t result = final;
-        result.type = RESULT;
-        result.distance_mm = (int32_t)(millimeters + (millimeters < 0 ? -0.5 : 0.5));
-        if (!send_frame(&result, false)) {
-            ESP_LOGW(TAG, "TWR result TX did not finish for anchor %u seq %u", result.destination, sequence);
-        }
-    }
     ranging_log_submit(&(ranging_log_measurement_t){
         .tag_id = id,
         .anchor_id = report.source,
@@ -433,8 +446,8 @@ static bool range_tag(uint16_t id, uint16_t target_anchor_id, uint8_t sequence)
         .reply_b_ticks = reply_b,
         .distance_m = meters,
     });
-    ESP_LOGI(TAG, "TWR tag %u -> anchor %u seq %u: %.3f m",
-             id, report.source, sequence, meters);
+    ESP_LOGI(TAG, "TWR tag %u -> anchor %u seq %u: %.3f m raw, %.3f m filtered",
+             id, report.source, sequence, meters, filtered_m);
     return true;
 }
 
@@ -528,6 +541,7 @@ static void ranging_task(void *arg)
     uint8_t sequence = 0;
     anchor_boot_id = esp_random();
     node_ranging_config_t previous_config = {0};
+    twr_kalman_t filter = {0};
     bool listening = false;
     bool retrying = false;
     while (true) {
@@ -539,6 +553,7 @@ static void ranging_task(void *arg)
         }
         if (config.id != previous_config.id || config.anchor != previous_config.anchor ||
             config.target_anchor_id != previous_config.target_anchor_id) {
+            filter = (twr_kalman_t){0};
             store_sample((uwb_twr_sample_t){0});
             portENTER_CRITICAL(&sample_lock);
             memset(anchor_samples, 0, sizeof(anchor_samples));
@@ -559,7 +574,7 @@ static void ranging_task(void *arg)
                 dwt_forcetrxoff();
             }
         } else {
-            bool completed = range_tag(id, config.target_anchor_id, sequence);
+            bool completed = range_tag(id, config.target_anchor_id, sequence, &filter);
             if (!completed) {
                 ESP_LOGW(TAG, "TWR tag %u seq %u: exchange incomplete", id, sequence);
             }

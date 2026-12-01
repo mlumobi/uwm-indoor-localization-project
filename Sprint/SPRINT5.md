@@ -1,0 +1,30 @@
+# Sprint 5 · Stabilize TWR distances
+
+## Implementation
+
+- Each tag runs two scalar Kalman stages after computing a valid DS-TWR distance. The second stage smooths the first stage's output. The result travels over the existing UWB result frame to the anchor and reaches the computer over USB or Wi-Fi.
+- The filter starts from the first valid reading. It starts fresh after a change of responding anchor, tag ID, role, or target anchor, or after a gap of at least three seconds between valid readings. A failed exchange produces no new estimate.
+- The tag dashboard and serial console expose both values. The onboard tag CSV retains the raw distance and timing intervals for calibration. The computer CSV records the distance received from the anchor.
+
+Both stages use a random-walk distance model. The first stage uses measurement variance of 0.0025 m² and process variance of 0.0009 m² per second. The slower second stage uses 0.0007 m² and 0.0000012 m² per second. Its measurement variance is a tuning parameter for the correlated first-stage output.
+
+A raw reading at least 8 cm from the smoothed estimate holds the current output until the next reading. Two consecutive deviations in the same direction let the first stage drive the output. The second stage resumes once the first-stage estimate is within 6 cm of the latest raw reading. Slow movement can still lag while the second stage is active. Antenna delay and sustained obstructed-path bias require separate bench characterization.
+
+Related work evaluates Kalman filtering for DS-TWR and trilateration under line of sight and non-line of sight. [Le Minh and Trinh Xuan, ISEE 2021](https://doi.org/10.1109/ISEE51682.2021.9418707)
+
+## Pre-flash verification
+
+Replaying a previously captured 121-sample bench log through the filter equations gave standard deviations of 15.2 mm raw, 9.7 mm with the original single stage, and 6.6 mm with the cascade. In synthetic checks, the cascade held the estimate through a single outlier and came within 0.10 m of a sustained ±1 m step on the fifth reading at 1 Hz. Replay checks also covered a responding anchor change and a three-second gap.
+
+## Hardware acceptance
+
+Flash the tags with the [standard ESP32-C3 firmware](../firmware/README.md#two-way-ranging). Existing URLive anchors that support TWR result frames can receive the filtered results. Confirm the serial port and board role before flashing.
+
+1. Hold each tag at a measured line-of-sight distance for at least 60 seconds. Compare raw and filtered standard deviation and median error using the paired tag serial samples.
+2. Move one tag between two measured separations. Record settling time in seconds and successful exchanges, then repeat with both tags active.
+3. Power off the anchor for more than three seconds. Verify that both dashboards mark the measurement stale, then reconnect and check that the first filtered result equals the corresponding raw reading. Repeat after changing the target anchor.
+4. Compare the tag's filtered value and the anchor dashboard's distance over USB and Wi-Fi for the same tag ID, anchor ID, and sequence.
+
+## TWR bench results
+
+See the [TWR filter experiments](experiments/twr-filter/README.md) for raw logs, plots, and replay results. Use Tag 1008 for the initial hardware trial of these settings before flashing additional tags.

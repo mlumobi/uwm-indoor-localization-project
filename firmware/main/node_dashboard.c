@@ -212,14 +212,15 @@ static esp_err_t serve_twr(httpd_req_t *request)
     }
 
     int64_t age_ms = (esp_timer_get_time() - sample.completed_at_us) / 1000;
-    char json[256];
+    char json[320];
     snprintf(json, sizeof(json),
              "{\"role\":\"tag\",\"sample\":{\"tagId\":%u,\"anchorId\":%u,\"sequence\":%u,"
              "\"roundATicks\":%" PRIu32 ",\"replyATicks\":%" PRIu32 ","
-             "\"roundBTicks\":%" PRIu32 ",\"replyBTicks\":%" PRIu32 ",\"ageMs\":%" PRId64 "}}",
+             "\"roundBTicks\":%" PRIu32 ",\"replyBTicks\":%" PRIu32 ","
+             "\"rawDistanceMm\":%" PRId32 ",\"distanceMm\":%" PRId32 ",\"ageMs\":%" PRId64 "}}",
              sample.tag_id, sample.anchor_id, sample.sequence,
              sample.round_a_ticks, sample.reply_a_ticks, sample.round_b_ticks, sample.reply_b_ticks,
-             age_ms);
+             sample.raw_distance_mm, sample.distance_mm, age_ms);
     return httpd_resp_sendstr(request, json);
 }
 

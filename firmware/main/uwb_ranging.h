@@ -14,6 +14,8 @@ typedef struct {
     uint32_t reply_a_ticks;
     uint32_t round_b_ticks;
     uint32_t reply_b_ticks;
+    int32_t raw_distance_mm;
+    int32_t distance_mm;
     int64_t completed_at_us;
 } uwb_twr_sample_t;
 

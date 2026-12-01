@@ -30,7 +30,7 @@ Open [the dashboard](http://127.0.0.1:8765/) in a browser on the same computer. 
 
 In USB auto-detection mode, anchors can be plugged in while the dashboard runs. An updated anchor reports its Node ID while idle and appears in **Reference anchor** within a few seconds. The `--ports` option limits discovery to the listed ports, and Wi-Fi mode uses the configured URL.
 
-The dashboard marks a distance stale after three seconds without a new measurement. Distances are the firmware's uncalibrated estimates.
+The dashboard marks a distance stale after three seconds without a new measurement. A tag running Sprint 5 sends its Kalman-filtered, uncalibrated distance, which is also the value written to the computer CSV. For the raw distance, use the tag's dashboard, serial output, or onboard CSV.
 
 ## Record readings
 
